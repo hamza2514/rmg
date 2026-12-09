@@ -1,4 +1,5 @@
 import random
+import re
 
 import pandas as pd
 import streamlit as st
@@ -13,6 +14,19 @@ SLOTS = [
 FIXED_ZERO = "1:30 PM"
 NUM_LINES = 7
 ACTIVE = len(SLOTS) - 1  # 11 working hours
+
+
+def parse_totals(text: str):
+    """Read numbers pasted from Excel (one per row). Returns (totals, bad_items)."""
+    tokens = [t for t in re.split(r"[\s;]+", text.strip()) if t]
+    totals, bad = [], []
+    for t in tokens:
+        cleaned = t.replace(",", "")  # handles 1,200 style numbers
+        try:
+            totals.append(int(round(float(cleaned))))
+        except ValueError:
+            bad.append(t)
+    return totals, bad
 
 
 def generate_line(total: int, spread: float, step: int) -> list:
@@ -47,7 +61,7 @@ def build_table(totals: list, spread: float, step: int) -> pd.DataFrame:
 
 
 st.title("Hourly Output Generator")
-st.caption("Enter the total for each line. The app splits it across the hours (1:30 PM fixed at 0).")
+st.caption("Paste the 7 line totals from Excel. The app splits each across the hours (1:30 PM fixed at 0).")
 
 with st.sidebar:
     st.header("Settings")
@@ -57,16 +71,33 @@ with st.sidebar:
     )
     step = st.selectbox("Round numbers to nearest", [1, 5, 10], index=1)
 
-st.subheader("Totals per line")
-totals = []
-cols = st.columns(NUM_LINES)
-for i, col in enumerate(cols, start=1):
-    with col:
-        totals.append(
-            st.number_input(f"Line {i}", min_value=0, value=0, step=10, key=f"total_{i}")
+st.subheader("Paste totals (Line 1 to Line 7, one per row)")
+raw_text = st.text_area(
+    "Totals",
+    height=180,
+    placeholder="1200\n782\n870\n1400\n...",
+    label_visibility="collapsed",
+)
+
+totals, bad = parse_totals(raw_text)
+ready = False
+
+if raw_text.strip():
+    if bad:
+        st.error(f"These are not numbers: {', '.join(bad)}")
+    elif len(totals) != NUM_LINES:
+        st.warning(f"Found {len(totals)} numbers, expected {NUM_LINES}.")
+    else:
+        ready = True
+
+    if totals and not bad:
+        st.write("**Read as:**")
+        st.dataframe(
+            pd.DataFrame({"Line": [f"Line {i}" for i in range(1, len(totals) + 1)], "Total": totals}),
+            hide_index=True,
         )
 
-if st.button("Generate", type="primary"):
+if st.button("Generate", type="primary", disabled=not ready):
     st.session_state["table"] = build_table(totals, spread_pct / 100, step)
 
 if "table" in st.session_state:
@@ -78,7 +109,7 @@ if "table" in st.session_state:
     st.dataframe(show, use_container_width=True)
 
     st.subheader("Copy into Excel")
-    st.caption("Numbers only (12 rows, 8:30 AM to 7:30 PM). Use the copy icon, then paste into Excel.")
+    st.caption("Numbers only (12 rows, 8:30 AM to 7:30 PM, 7 columns). Use the copy icon, then paste into Excel.")
     tsv = "\n".join("\t".join(str(v) for v in row) for row in df.values.tolist())
     st.code(tsv, language=None)
 
